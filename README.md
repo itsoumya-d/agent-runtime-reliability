@@ -99,6 +99,33 @@ app.get('/health/ready', (req, res) => {
 });
 ```
 
+### 4. Reusable AI Harnesses, MCP Connector Lifecycle & Artifact Review (`AgentHarness`, `McpConnectorRegistry`)
+
+Enforces per-agent tool/data scope allowlists, human-in-the-loop approval gates, usage cost caps, MCP connector approval/retirement lifecycle, hash-chained activity logs, and static release-readiness checks for AI-generated code. In the 10-case `evaluateHarnessAndArtifactSuite` benchmark, policy enforcement catches `10/10` unsafe actions (`0/10` unguarded baseline -> `10/10` governed). Note: artifact scanning uses deterministic regex rules rather than full AST execution.
+
+```javascript
+import { McpConnectorRegistry, AgentHarness, reviewAiGeneratedArtifact } from 'agent-runtime-reliability';
+
+const registry = new McpConnectorRegistry();
+registry.registerConnector({ id: 'crm-mcp', owner: 'ops-lead', allowedScopes: ['booking_summary'], allowedActions: ['read', 'write'] });
+registry.approveConnector('crm-mcp', 'enablement-lead');
+
+const harness = new AgentHarness({
+  agentId: 'ops-agent',
+  owner: 'ai-lead',
+  allowedTools: ['update_note'],
+  allowedDataScopes: ['booking_summary'],
+  requiresApprovalActions: ['write'],
+  maxCostUsd: 5.0,
+  connectorRegistry: registry
+});
+
+await harness.runStep(
+  { tool: 'update_note', connectorId: 'crm-mcp', dataScope: 'booking_summary', action: 'write', estimatedCostUsd: 0.1, humanApproval: { approved: true, approver: 'lead@org.nz' } },
+  async () => ({ ok: true })
+);
+```
+
 ---
 
 ## Test Suite & Verification
