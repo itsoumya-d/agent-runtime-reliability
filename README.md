@@ -99,6 +99,41 @@ app.get('/health/ready', (req, res) => {
 });
 ```
 
+### 4. Structured Output & Tool-Call Reliability (`StructuredOutputGuard`)
+
+Models return JSON wrapped in markdown, truncated mid-object, with `"3"` where a number belongs, or call tools that do not exist. `StructuredOutputGuard` turns that into a guaranteed, schema-valid object or a validated tool call:
+
+- **Tolerant parsing**: plain JSON, ```` ```json ```` fences, or JSON surrounded by prose (`parseModelJson`).
+- **Schema validation**: zero-dependency JSON-Schema subset (`type`, `enum`, `required`, `additionalProperties`, `items`, ranges and lengths) with precise error paths such as `$.tags[1]`.
+- **Tool-call validation**: `ToolRegistry` rejects hallucinated tool names (with a "did you mean" hint) and validates arguments, whether they arrive as an OpenAI-style JSON string or an Anthropic-style `input` object.
+- **Bounded repair loop**: each rejected reply is fed back to the model with the exact errors, up to `maxAttempts`; on exhaustion it throws `StructuredOutputError` with a per-attempt trace.
+
+```javascript
+import { StructuredOutputGuard } from 'agent-runtime-reliability';
+
+const guard = new StructuredOutputGuard({
+  schema: { type: 'object', required: ['answer'], properties: { answer: { type: 'string' } } },
+  tools: [{ name: 'search_docs', parameters: { type: 'object', required: ['query'], properties: { query: { type: 'string' } } } }],
+  maxAttempts: 3
+});
+
+// client.complete({ messages, tools, attempt }) -> { content } or { toolCall: { name, arguments } }
+const { value, toolCall, attempts, repaired } = await guard.run(client, [{ role: 'user', content: 'How do retries work?' }]);
+```
+
+**Deterministic eval harness.** `runReliabilityEval` replays scripted model replies through the guard with `ScriptedLLMClient` (no network, no API keys) and reports pass rates per failure category. The fixture suite in `evals/structured_output.cases.mjs` covers fenced and prose-wrapped JSON, malformed and truncated JSON, wrong types, missing fields, enum violations, hallucinated tool names, out-of-range tool arguments and unrecoverable replies. CI runs it on every push:
+
+```bash
+npm run eval
+```
+
+```
+Baseline (no repair): valid output rate 25.0%
+Structured-output reliability eval (maxAttempts=3)
+  cases passed:        16/16 (100.0%)
+  valid output rate:   87.5% (first attempt 25.0%, repaired 10)
+```
+
 ---
 
 ## Test Suite & Verification
